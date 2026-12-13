@@ -625,11 +625,13 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
     _live_source_mtime = 0
     _live_now_ts = time.time()
     _live_max_age_sec = max(60, int(max_age_minutes * 60)) if max_age_minutes is not None else 300
-    for _source_path in (
-        os.path.join(BASE_DIR, "fresh_events.json"),
-        os.path.join(BASE_DIR, "futbol_oranlari.json"),
-        os.path.join(BASE_DIR, "cap_14.json"),
-    ):
+    # Tek kaynak sec: eski yedek dosyalar guncel API sonucunu ezmesin.
+    _live_source_candidates = (
+        (os.path.join(BASE_DIR, "fresh_events.json"), False),
+        (os.path.join(BASE_DIR, "futbol_oranlari.json"), True),
+        (os.path.join(BASE_DIR, "cap_14.json"), False),
+    )
+    for _source_path, _is_futbol_rows in _live_source_candidates:
         try:
             if not os.path.isfile(_source_path):
                 continue
@@ -653,7 +655,6 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
             for _item in _items:
                 if not isinstance(_item, dict):
                     continue
-                _is_futbol_rows = os.path.basename(_source_path) == "futbol_oranlari.json"
                 if not _is_futbol_rows and _item.get("sid") != 1:
                     continue
                 if str(_item.get("s")).strip() != "1":
@@ -666,7 +667,8 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
                 _key = str(_eid_value).strip()
                 if _key:
                     _live_event_by_eid[_key] = _item
-                    _live_source_mtime = max(_live_source_mtime, _mtime)
+            _live_source_mtime = _mtime
+            break
         except Exception:
             continue
 
