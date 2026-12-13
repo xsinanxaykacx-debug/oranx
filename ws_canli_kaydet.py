@@ -10,6 +10,7 @@ from playwright.async_api import async_playwright
 URL = "https://www.iddaa.com/program/canli/futbol"
 ORANLAR_JSON = "futbol_oranlari.json"
 LOG_PATH = "canli_ws_log.jsonl"
+SNAPSHOT_PATH = "live_dom_snapshot.json"
 
 KNOWN_ALIASES = {
     "sh bellmare": "shonan bellmare",
@@ -267,6 +268,17 @@ async def run_dom_score_capture(timeout_sec: int = 30):
                 append_log(rec)
             for rec in unmatched_records:
                 append_log(rec)
+
+            # Panelin canlı listesini yalnızca bu taramada canlı sayfada görülen
+            # ve takım adlarıyla eşleşen maçlardan üret.
+            snapshot = {
+                "ts": datetime.now().isoformat(),
+                "matches": list(best_by_eid.values()),
+            }
+            tmp_path = SNAPSHOT_PATH + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as fp:
+                json.dump(snapshot, fp, ensure_ascii=False)
+            os.replace(tmp_path, SNAPSHOT_PATH)
 
         finally:
             await browser.close()
