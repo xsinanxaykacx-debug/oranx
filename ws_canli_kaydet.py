@@ -58,11 +58,19 @@ def load_live_matches(json_path=ORANLAR_JSON):
         return []
     out = []
     for r in data:
-        if isinstance(r, dict) and r.get("s") == 1 and r.get("eid") is not None:
+        # Bu dosya bulten/futbol aday listesidir; s alanini canlilik filtresi
+        # olarak kullanma. Canli olma kaniti DOM'da canli sayfada gorulmesidir.
+        if isinstance(r, dict) and r.get("eid") is not None:
             ev = str(r.get("Ev") or "").strip()
             dep = str(r.get("Deplasman") or "").strip()
+            if not ev or not dep:
+                continue
+            try:
+                eid = int(r["eid"])
+            except (TypeError, ValueError):
+                continue
             out.append({
-                "eid": int(r["eid"]),
+                "eid": eid,
                 "ev": ev,
                 "deplasman": dep,
                 "ev_norm": norm_text(ev),
