@@ -155,6 +155,7 @@ async def run_dom_score_capture(timeout_sec: int = 30):
     deadline = time.time() + timeout_sec
     collected_raw = 0
     best_by_eid = {}
+    live_by_eid = {}
     unmatched_records = []
 
     async with async_playwright() as p:
@@ -176,14 +177,6 @@ async def run_dom_score_capture(timeout_sec: int = 30):
 
                     for it in items:
                         raw_txt = it.get("raw_text") or ""
-                        # Dakika (45\x27 / 90+5\x27) skorun ilk sayisi gibi okunmasin.
-                        score_text = re.sub(r"(?<!\d)\d{1,3}(?:\s*\+\s*\d{1,2})?\s*[\x27’′]", " ", raw_txt, count=1)
-                        nums = re.findall(r"\b\d+\b", score_text)
-                        if len(nums) < 2:
-                            continue
-                        ht_r, at_r = int(nums[0]), int(nums[1])
-                        collected_raw += 1
-
                         candidate_texts = [raw_txt]
                         for p_obj in (it.get("parents") or []):
                             d = p_obj.get("d", 99)
@@ -191,6 +184,8 @@ async def run_dom_score_capture(timeout_sec: int = 30):
                             if 2 <= d <= 6 and len(t) < 400:
                                 candidate_texts.append(t)
 
+                        # Once a card matches a bulletin event, it is live even if
+                        # the score is absent or rendered outside the selected LI.
                         eid = None
                         chosen_ctx = raw_txt
                         for ctx_txt in candidate_texts:
@@ -199,9 +194,28 @@ async def run_dom_score_capture(timeout_sec: int = 30):
                                 chosen_ctx = ctx_txt
                                 break
 
+                        if eid is not None:
+                            live_by_eid[eid] = {
+                                "eid": eid,
+                                "ts": now_iso,
+                                "raw_text": raw_txt,
+                                "matched_context": chosen_ctx[:240],
+                            }
+
+                        # Score capture is optional and must not decide live status.
+                        score_text = re.sub(
+                            r"(?<!\\d)\\d{1,3}(?:\\s*\\+\\s*\\d{1,2})?\\s*[\\x27’′]",
+                            " ", raw_txt, count=1
+                        )
+                        nums = re.findall(r"\\b\\d+\\b", score_text)
+                        if len(nums) < 2:
+                            continue
+                        ht_r, at_r = int(nums[0]), int(nums[1])
+                        collected_raw += 1
+
                         minute_text = chosen_ctx or raw_txt
                         minute_match = re.search(
-                            r"(?<!\d)(\d{1,3})(?:\s*\+\s*(\d{1,2}))?\s*[\x27’′]",
+                            r"(?<!\\d)(\\d{1,3})(?:\\s*\\+\\s*(\\d{1,2}))?\\s*[\\x27’′]",
                             minute_text
                         )
                         minute_value = None
@@ -210,10 +224,8 @@ async def run_dom_score_capture(timeout_sec: int = 30):
                             if minute_match.group(2):
                                 minute_value += "+" + minute_match.group(2)
                         else:
-                            # Bazı canlı kartlarda 90+ ifadesi apostrofsuz geliyor.
-                            # Sadece 90+ biçimini dakika kabul et; oranlardaki sayıları dakika sanma.
                             stoppage_match = re.search(
-                                r"(?<!\d)(90)\s*\+\s*(\d{1,2})?(?!\d)",
+                                r"(?<!\\d)(90)\\s*\\+\\s*(\\d{1,2})?(?!\\d)",
                                 minute_text
                             )
                             if stoppage_match:
@@ -273,7 +285,7 @@ async def run_dom_score_capture(timeout_sec: int = 30):
             # ve takım adlarıyla eşleşen maçlardan üret.
             snapshot = {
                 "ts": datetime.now().isoformat(),
-                "matches": list(best_by_eid.values()),
+                "matches": list(live_by_eid.values()),
             }
             tmp_path = SNAPSHOT_PATH + ".tmp"
             with open(tmp_path, "w", encoding="utf-8") as fp:
@@ -283,7 +295,7 @@ async def run_dom_score_capture(timeout_sec: int = 30):
         finally:
             await browser.close()
 
-    matched_count = len(best_by_eid)
+    matched_count = len(live_by_eid)
     total_written = matched_count + len(unmatched_records)
     print(
         f"[DOM] Taranan satır: {collected_raw} | Yazılan tekil kayıt: {total_written} "
