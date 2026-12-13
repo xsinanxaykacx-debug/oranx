@@ -122,9 +122,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "canli_iddaa.db")
 EVENTS_PATH = os.path.join(BASE_DIR, "fresh_events.json")
 FALLBACK_EVENTS = os.path.join(BASE_DIR, "cap_14.json")
+LIVE_SNAPSHOT_PATH = os.path.join(BASE_DIR, "live_dom_snapshot.json")
 
 auto_state = {
-    "enabled": False,
+    "enabled": True,
     "dom_score_enabled": True,
     "interval_sec": 30,
     "last_run": "",
@@ -376,7 +377,7 @@ def load_bulletin_matches():
 
     out = []
     for ev in events:
-        if not isinstance(ev, dict) or ev.get("sid") != 1:
+        if not isinstance(ev, dict) or not _is_football_event(ev):
             continue
         ms_1 = ms_0 = ms_2 = None
         kg_var = kg_yok = None
@@ -467,8 +468,6 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
             SELECT g.*, COUNT(h.id) AS adim_sayisi
             FROM guncel_maclar g
             LEFT JOIN oran_gecmisi h ON g.eid = h.eid
-            WHERE (g.dk IS NOT NULL AND TRIM(CAST(g.dk AS TEXT)) != '' AND TRIM(CAST(g.dk AS TEXT)) != '-')
-               OR (g.skor IS NOT NULL AND TRIM(CAST(g.skor AS TEXT)) != '' AND TRIM(CAST(g.skor AS TEXT)) != '-')
             GROUP BY g.eid
             ORDER BY adim_sayisi DESC, g.eid
         """).fetchall()
@@ -495,6 +494,27 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
     # Güncellik her zaman gerçek yerel sistem saatine göre hesaplanır.
     ref_time = datetime.now()
 
+    # Canlı sayfada DOM tarafından görülen maçlar, dakika ayrıştırılamasa da canlıdır.
+    # Snapshot her taramada yenilenir; boş snapshot da eski canlı kayıtlarını düşürür.
+    snapshot_by_eid = {}
+    snapshot_fresh = False
+    try:
+        with open(LIVE_SNAPSHOT_PATH, "r", encoding="utf-8") as fp:
+            snapshot = json.load(fp)
+        snapshot_ts = _parse_ts(snapshot.get("ts")) if isinstance(snapshot, dict) else None
+        if snapshot_ts is not None:
+            snapshot_age = (ref_time - snapshot_ts).total_seconds() / 60.0
+            if max_age_minutes is None or -1.0 <= snapshot_age <= max_age_minutes:
+                snapshot_fresh = True
+                for item in snapshot.get("matches", []):
+                    if not isinstance(item, dict):
+                        continue
+                    item_eid = item.get("eid")
+                    if item_eid is not None:
+                        snapshot_by_eid[str(item_eid)] = item
+    except (OSError, ValueError, TypeError):
+        pass
+
     inactive_tokens = {"ms", "ft", "bitti", "pasif", "iptal", "ertelendi", "ert", "post", "canc", "abandoned", "-"}
 
     def _is_active_live(row):
@@ -507,6 +527,9 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
             age_min = (ref_time - rt).total_seconds() / 60.0
             if age_min > max_age_minutes:
                 return False
+
+        if snapshot_fresh:
+            return str(row.get("eid")) in snapshot_by_eid
 
         dk_raw = "" if row.get("dk") is None else str(row.get("dk")).strip()
         dk_low = dk_raw.lower()
