@@ -69,6 +69,15 @@ FALLBACK_JSON = os.path.join(BASE_DIR, "futbol_oranlari.json")
 FALLBACK_CSV = os.path.join(BASE_DIR, "futbol_oranlari.csv")
 
 
+def _is_football_event(ev):
+    if not isinstance(ev, dict):
+        return False
+    try:
+        return int(ev.get("sid")) == 1
+    except (TypeError, ValueError):
+        return False
+
+
 def load_bulletin_matches():
     # Öncelik: futbol_oran_cek.py tarafından birleştirilmiş ve tekilleştirilmiş bülten.
     if os.path.exists(FALLBACK_JSON):
@@ -120,8 +129,7 @@ def load_bulletin_matches():
         for ev in events:
             if not isinstance(ev, dict):
                 continue
-            sid = ev.get("sid")
-            if sid is not None and sid != 1:
+            if not _is_football_event(ev):
                 continue
             ms_1 = ms_0 = ms_2 = None
             kg_var = kg_yok = None
