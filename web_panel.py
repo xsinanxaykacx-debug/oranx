@@ -517,12 +517,15 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
             return False
 
         dk_norm = dk_low.replace("'", "").strip()
-        m_dk = _re.match(r"^(\d{1,3})(?:\+(\d{1,2}))?$", dk_norm)
-        dk_num = int(m_dk.group(1)) if m_dk else (int(dk_norm) if dk_norm.isdigit() else None)
-        # 90. dakika ve 90+N uzatmalar da canlı maçtır.
-        has_live_dk = dk_num is not None
-        has_valid_skor = bool(_re.match(r"^\d+\s*-\s*\d+$", skor_raw))
-        return has_live_dk or has_valid_skor
+        # Sifir dakika baslamamis mac demektir; skor 0-0 da canlilik kaniti degildir.
+        if dk_norm in {"iy", "ht", "devre arasi", "devre-arasi"}:
+            return True
+        m_dk = _re.fullmatch(r"(\d{1,3})(?:\+(\d{1,2}))?", dk_norm)
+        if not m_dk:
+            return False
+        dk_num = int(m_dk.group(1))
+        # Yalnizca pozitif dakika canli kabul edilir; 90+N dahil.
+        return 1 <= dk_num <= 130
 
     live_rows = [r for r in raw_rows if _is_active_live(r)]
 
