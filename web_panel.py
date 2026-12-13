@@ -674,6 +674,15 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
 
     _db_live_by_eid = {str(_row.get("eid")): _row for _row in live_rows}
     for _eid_key, _event in _live_event_by_eid.items():
+        # s=1 tek basina canli mac demek degil; dakika gostergesi olmadan
+        # API-only etkinlikleri (baslamamis maclar dahil) canli listeye ekleme.
+        _event_dk = _event.get("min")
+        if _event_dk in (None, ""):
+            _event_dk = _event.get("dk", _event.get("Dk"))
+        import re as _re_event_dk
+        if not _re_event_dk.fullmatch(r"\\s*\\d{1,3}(?:\\+\\d{1,2})?['’]?\\s*", str(_event_dk or "")):
+            if _eid_key not in _db_live_by_eid:
+                continue
         _row = dict(_db_live_by_eid.get(_eid_key, {}))
         _row["eid"] = _event.get("i", _event.get("eid", _event.get("id")))
         _row["ev_sahibi"] = _event.get("hn") or _event.get("Ev") or _event.get("ev_sahibi") or _row.get("ev_sahibi") or ""
