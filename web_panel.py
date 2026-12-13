@@ -490,6 +490,13 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
         if not val:
             return None
         s = str(val).strip()
+        try:
+            parsed = datetime.fromisoformat(s.replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                parsed = parsed.astimezone().replace(tzinfo=None)
+            return parsed
+        except ValueError:
+            pass
         for fmt in ("%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
             try:
                 return datetime.strptime(s[:26], fmt)
@@ -497,9 +504,8 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
                 continue
         return None
 
-    parsed_times = [_parse_ts(r.get("son_guncelleme")) for r in raw_rows]
-    valid_times = [t for t in parsed_times if t is not None]
-    ref_time = max(valid_times) if valid_times else None
+    # Güncellik her zaman gerçek yerel sistem saatine göre hesaplanır.
+    ref_time = datetime.now()
 
     inactive_tokens = {"ms", "ft", "bitti", "pasif", "iptal", "ertelendi", "ert", "post", "canc", "abandoned", "-"}
 
@@ -525,8 +531,7 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
         dk_norm = dk_low.replace("'", "").strip()
         m_dk = _re.match(r"^(\d{1,3})(?:\+(\d{1,2}))?$", dk_norm)
         dk_num = int(m_dk.group(1)) if m_dk else (int(dk_norm) if dk_norm.isdigit() else None)
-        if dk_num is not None and dk_num >= 90:
-            return False
+        # 90. dakika ve 90+N uzatmalar da canlı maçtır.
         has_live_dk = dk_num is not None
         has_valid_skor = bool(_re.match(r"^\d+\s*-\s*\d+$", skor_raw))
         return has_live_dk or has_valid_skor
@@ -1162,10 +1167,16 @@ function switchTab(tab) {
   document.getElementById("secCanli").style.display = tab === "canli" ? "" : "none";
 }
 
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[ch]);
+}
+
 function fmtOdd(val, prevVal) {
   if (val === null || val === undefined || val === "") return "-";
   const num = Number(val);
-  if (Number.isNaN(num)) return String(val);
+  if (Number.isNaN(num)) return escapeHtml(val);
   let cls = "";
   let arrow = "";
   if (prevVal !== null && prevVal !== undefined && !Number.isNaN(Number(prevVal))) {
@@ -1178,7 +1189,7 @@ function fmtOdd(val, prevVal) {
 function fmtSignal(sig) {
   if (!sig || sig === "-") return "-";
   if (sig === "ASKI") return `<span class="sig-ask">ASKI</span>`;
-  return `<span class="sig-alert">${sig}</span>`;
+  return `<span class="sig-alert">${escapeHtml(sig)}</span>`;
 }
 
 function renderBulten() {
@@ -1187,7 +1198,7 @@ function renderBulten() {
   const rows = bultenData.filter(r => {
     if (onlyM && r.ms_1 == null && r.ms_0 == null && r.ms_2 == null) return false;
     if (!q) return true;
-    return String(r.eid).includes(q) || (r.ev || "").toLowerCase().includes(q) || (r.deplasman || "").toLowerCase().includes(q);
+    return String(r.eid).includes(q) || String(r.ev || "").toLowerCase().includes(q) || String(r.deplasman || "").toLowerCase().includes(q);
   });
 
   document.getElementById("bultenBody").innerHTML = rows.map(r => {
@@ -1196,20 +1207,20 @@ function renderBulten() {
     const ulke = r.ulke || "-";
     const lig = r.lig || "-";
     return `
-      <tr class="clickable" onclick="selectMatch(${r.eid}, '${lbl.replace(/'/g, "")}')">
-        <td>${r.eid}</td>
+      <tr class="clickable" data-eid="${escapeHtml(r.eid)}" data-label="${escapeHtml(lbl)}">
+        <td>${escapeHtml(r.eid)}</td>
         <td>${r.s === 1 ? "CANLI" : "BÜLTEN"}</td>
-        <td>${tar}</td>
-        <td>${ulke}</td>
-        <td class="left">${lig}</td>
-        <td class="left">${r.ev_sahibi || r.ev || "-"}</td>
-        <td class="left">${r.deplasman || "-"}</td>
+        <td>${escapeHtml(tar)}</td>
+        <td>${escapeHtml(ulke)}</td>
+        <td class="left">${escapeHtml(lig)}</td>
+        <td class="left">${escapeHtml(r.ev_sahibi || r.ev || "-")}</td>
+        <td class="left">${escapeHtml(r.deplasman || "-")}</td>
         <td>${fmtOdd(r.ms_1)}</td>
         <td>${fmtOdd(r.ms_0)}</td>
         <td>${fmtOdd(r.ms_2)}</td>
         <td>${fmtOdd(r.kg_var)}</td>
         <td>${fmtOdd(r.kg_yok)}</td>
-        <td>${r.market_sayisi ?? 0}</td>
+        <td>${escapeHtml(r.market_sayisi ?? 0)}</td>
       </tr>
     `;
   }).join("");
@@ -1231,23 +1242,23 @@ function renderCanli() {
   document.getElementById("canliBody").innerHTML = rows.map(r => {
     const lbl = `${r.ev_sahibi || r.ev || ""} vs ${r.deplasman || ""}`;
     return `
-      <tr class="clickable" onclick="selectMatch(${r.eid}, '${lbl.replace(/'/g, "")}')">
-        <td style="color:#3cccff;">${r.eid}</td>
-        <td style="color:#3cccff;">${r.tarih || r.mac_tarihi || "-"}</td>
-        <td style="color:#3cccff;">${r.ulke || "-"}</td>
-        <td style="color:#3cccff;">${r.lig || "-"}</td>
-        <td class="left" style="color:#3cccff;">${r.ev_sahibi || r.ev || "-"}</td>
-        <td class="left" style="color:#3cccff;">${r.deplasman || "-"}</td>
-        <td class="live-dk">${r.dk ?? "-"}</td>
-        <td>${r.iy_skor || "-"}</td>
-        <td class="live-skor">${r.skor || "-"}</td>
+      <tr class="clickable" data-eid="${escapeHtml(r.eid)}" data-label="${escapeHtml(lbl)}">
+        <td style="color:#3cccff;">${escapeHtml(r.eid)}</td>
+        <td style="color:#3cccff;">${escapeHtml(r.tarih || r.mac_tarihi || "-")}</td>
+        <td style="color:#3cccff;">${escapeHtml(r.ulke || "-")}</td>
+        <td style="color:#3cccff;">${escapeHtml(r.lig || "-")}</td>
+        <td class="left" style="color:#3cccff;">${escapeHtml(r.ev_sahibi || r.ev || "-")}</td>
+        <td class="left" style="color:#3cccff;">${escapeHtml(r.deplasman || "-")}</td>
+        <td class="live-dk">${escapeHtml(r.dk ?? "-")}</td>
+        <td>${escapeHtml(r.iy_skor || "-")}</td>
+        <td class="live-skor">${escapeHtml(r.skor || "-")}</td>
         <td>${fmtOdd(r.ms_1, r.prev_ms_1 ?? r.onceki_ms_1 ?? null)}</td>
         <td>${fmtOdd(r.ms_0, r.prev_ms_0 ?? r.onceki_ms_0 ?? null)}</td>
         <td>${fmtOdd(r.ms_2, r.prev_ms_2 ?? r.onceki_ms_2 ?? null)}</td>
         <td>${fmtOdd(r.kg_var, r.prev_kg_var ?? r.onceki_kg_var ?? null)}</td>
         <td>${fmtOdd(r.kg_yok, r.prev_kg_yok ?? r.onceki_kg_yok ?? null)}</td>
         <td>${fmtSignal(r.sinyal)}</td>
-        <td>${r.adim_sayisi ?? 0}</td>
+        <td>${escapeHtml(r.adim_sayisi ?? 0)}</td>
       </tr>
     `;
   }).join("");
@@ -1298,6 +1309,15 @@ async function selectMatch(eid, label) {
   }
   renderMatrix();
 }
+
+document.getElementById("bultenBody").addEventListener("click", event => {
+  const row = event.target.closest("tr[data-eid]");
+  if (row) selectMatch(Number(row.dataset.eid), row.dataset.label || "");
+});
+document.getElementById("canliBody").addEventListener("click", event => {
+  const row = event.target.closest("tr[data-eid]");
+  if (row) selectMatch(Number(row.dataset.eid), row.dataset.label || "");
+});
 
 function getMatrixDkCols(rows) {
   const cols = [];
@@ -1355,7 +1375,7 @@ function renderMatrix() {
     try {
       if (typeof fmtOdd === "function") return fmtOdd(val, prevVal);
     } catch (e) {}
-    return (val === null || val === undefined || val === "") ? "-" : String(val);
+    return (val === null || val === undefined || val === "") ? "-" : escapeHtml(val);
   };
 
   const bodyHtml = rows.map(r => {
@@ -1370,15 +1390,15 @@ function renderMatrix() {
     const dkVal = (r.dk !== null && r.dk !== undefined && r.dk !== "") ? r.dk : "-";
 
     let rowHtml = `<tr>`
-      + `<td class="mtx-cell-fixed">${r.eid ?? "-"}</td>`
-      + `<td class="mtx-cell-fixed">${tarihVal}</td>`
-      + `<td class="mtx-cell-fixed">${ulkeVal}</td>`
-      + `<td class="mtx-cell-fixed">${ligVal}</td>`
-      + `<td class="left mtx-cell-fixed">${evVal}</td>`
-      + `<td class="left mtx-cell-fixed">${depVal}</td>`
-      + `<td class="mtx-cell-fixed">${iyVal}</td>`
-      + `<td class="mtx-cell-skor live-skor">${msSkorVal}</td>`
-      + `<td class="mtx-cell-stepcnt live-dk">${dkVal}</td>`;
+      + `<td class="mtx-cell-fixed">${escapeHtml(r.eid ?? "-")}</td>`
+      + `<td class="mtx-cell-fixed">${escapeHtml(tarihVal)}</td>`
+      + `<td class="mtx-cell-fixed">${escapeHtml(ulkeVal)}</td>`
+      + `<td class="mtx-cell-fixed">${escapeHtml(ligVal)}</td>`
+      + `<td class="left mtx-cell-fixed">${escapeHtml(evVal)}</td>`
+      + `<td class="left mtx-cell-fixed">${escapeHtml(depVal)}</td>`
+      + `<td class="mtx-cell-fixed">${escapeHtml(iyVal)}</td>`
+      + `<td class="mtx-cell-skor live-skor">${escapeHtml(msSkorVal)}</td>`
+      + `<td class="mtx-cell-stepcnt live-dk">${escapeHtml(dkVal)}</td>`;
 
     let prevSlot = null;
     dkCols.forEach((dkKey, idx) => {
