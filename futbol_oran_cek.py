@@ -25,59 +25,54 @@ def _event_list(payload):
     return payload if isinstance(payload, list) else []
 
 
-def _start_delta_minutes(ev, now=None):
-    """Başlama zamanı - şu an; negatif değer maçın başlamış olduğunu gösterir."""
-    raw = ev.get("d")
-    if raw in (None, ""):
-        return None
-    try:
-        ts = float(raw)
-        if ts > 1e12:
-            ts /= 1000.0
-        start = datetime.fromtimestamp(ts)
-        current = now or datetime.now()
-        return (start - current).total_seconds() / 60.0
-    except (TypeError, ValueError, OSError, OverflowError):
-        return None
-
-
 def _merge_bulletin_events(fresh_payload, cache_path="cap_14.json"):
     """
-    Ana API listesini korur. cap_14 içinden yalnızca başlama zamanı
-    şu andan 7-87 dakika önce olan futbol maçlarını tamamlayıcı olarak ekler.
-    Canlı maçın kesin ayrımı ws_canli_kaydet.py tarafından canlı sayfa DOM'uyla yapılır.
+    Ana API ve cap_14 kaynaklarındaki tüm futbol maçlarını birleştirir.
+    Zaman filtresi uygulanmaz. Aynı eid/i değerinde ana API kaydı önceliklidir.
     """
     fresh_events = _event_list(fresh_payload)
     merged = {}
-    for ev in fresh_events:
-        if not isinstance(ev, dict) or ev.get("sid") != 1:
-            continue
-        eid = ev.get("i") or ev.get("eid")
-        if eid is not None:
-            merged[str(eid)] = ev
 
-    added = 0
+    def add_events(events, overwrite=False):
+        added = 0
+        for ev in events:
+            if not isinstance(ev, dict) or ev.get("sid") != 1:
+                continue
+            eid = ev.get("i") or ev.get("eid")
+            if eid is None:
+                continue
+            key = str(eid)
+            if key not in merged:
+                merged[key] = ev
+                added += 1
+            elif overwrite:
+                merged[key] = ev
+        return added
+
+    # Önce önbellek eklenir; ardından ana API aynı maçları güncel verisiyle ezer.
+    cached_count = 0
     if os.path.exists(cache_path):
         try:
             with open(cache_path, "r", encoding="utf-8-sig") as fp:
                 cached_payload = json.load(fp)
-            now = datetime.now()
-            for ev in _event_list(cached_payload):
-                if not isinstance(ev, dict) or ev.get("sid") != 1:
-                    continue
-                eid = ev.get("i") or ev.get("eid")
-                if eid is None or str(eid) in merged:
-                    continue
-                delta = _start_delta_minutes(ev, now)
-                if delta is not None and -87.0 <= delta <= -7.0:
-                    merged[str(eid)] = ev
-                    added += 1
+            cached_count = add_events(_event_list(cached_payload))
         except Exception as exc:
-            print(f"[BİLGİ] cap_14 tamamlayıcı verisi okunamadı: {exc}")
+            print(f"[BİLGİ] cap_14 verisi okunamadı: {exc}")
 
+    fresh_count = add_events(fresh_events, overwrite=True)
+    fresh_football = sum(
+        1 for e in fresh_events
+        if isinstance(e, dict) and e.get("sid") == 1
+    )
     events = list(merged.values())
-    print(f"[BÜLTEN] Ana API futbol: {sum(1 for e in fresh_events if isinstance(e, dict) and e.get('sid') == 1)}"
-          f" | -7/-87 dk tamamlayıcı: {added} | Birleşik futbol: {len(events)}")
+    live_count = sum(1 for e in events if e.get("s") == 1)
+
+    print(
+        f"[BÜLTEN] Ana API futbol: {fresh_football}"
+        f" | cap_14 tekil ekleme: {cached_count}"
+        f" | Birleşik futbol: {len(events)}"
+        f" | API durumuna göre canlı (s=1): {live_count}"
+    )
     return {"events": events}
 
 
@@ -88,26 +83,32 @@ def load_events_payload(fallback_file="cap_14.json"):
         payload = resp.json()
         with open("fresh_events.json", "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
+
         merged = _merge_bulletin_events(payload, fallback_file)
         with open("bulten_events.json", "w", encoding="utf-8") as f:
             json.dump(merged, f, ensure_ascii=False, indent=2)
-        print("[OK] iddaa ana API verisi alındı; bülten birleşik liste hazır.")
+
+        print("[OK] iddaa API ve cap_14 futbol kayıtları zaman filtresi olmadan birleştirildi.")
         return merged
+
     except Exception as exc:
-        print(f"[BİLGİ] Canlı istek alınamadı ({exc}); '{fallback_file}' kullanılıyor.")
+        print(f"[BİLGİ] Ana API isteği alınamadı ({exc}); önbellek kullanılıyor.")
+
         if os.path.exists("bulten_events.json"):
             with open("bulten_events.json", "r", encoding="utf-8-sig") as f:
                 return json.load(f)
+
+        if not os.path.exists(fallback_file):
+            raise
+
         with open(fallback_file, "r", encoding="utf-8-sig") as f:
             payload = json.load(f)
+
         cached = [
             ev for ev in _event_list(payload)
             if isinstance(ev, dict) and ev.get("sid") == 1
-            and (_start_delta_minutes(ev) is not None)
-            and -87.0 <= _start_delta_minutes(ev) <= 1440.0
         ]
         return {"events": cached}
-
 
 
 def load_comp_lookup(path="cap_3.json"):
