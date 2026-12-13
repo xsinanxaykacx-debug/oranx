@@ -14,6 +14,15 @@ HEADERS = {
 }
 
 
+def _is_football_event(ev):
+    if not isinstance(ev, dict):
+        return False
+    try:
+        return int(ev.get("sid")) == 1
+    except (TypeError, ValueError):
+        return False
+
+
 def _event_list(payload):
     if isinstance(payload, dict):
         if isinstance(payload.get("events"), list):
@@ -51,11 +60,11 @@ def load_events_payload():
 
     bulletin_events = [
         ev for ev in _event_list(bulletin_payload)
-        if isinstance(ev, dict) and ev.get("sid") == 1
+        if _is_football_event(ev)
     ]
     live_events = [
         ev for ev in _event_list(live_payload)
-        if isinstance(ev, dict) and ev.get("sid") == 1
+        if _is_football_event(ev)
     ]
 
     # Bülten akışındaki oranları koru; canlı akışındaki s alanını esas al.
@@ -164,7 +173,7 @@ def parse_futbol_odds(payload):
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     for ev in events:
-        if not isinstance(ev, dict) or ev.get("sid") != 1:
+        if not _is_football_event(ev):
             continue
 
         eid = ev.get("i")
