@@ -132,6 +132,7 @@ auto_state = {
     "run_count": 0,
 }
 auto_lock = threading.Lock()
+sync_lock = threading.Lock()
 
 
 def _to_float_or_none(v):
@@ -272,92 +273,79 @@ def compute_signal(row, prev_hist=None):
 
 def _auto_sync_loop():
     while True:
-        try:
+        with auto_lock:
+            enabled = bool(auto_state.get("enabled"))
+            interval = max(5, int(auto_state.get("interval_sec") or 30))
+            use_dom = bool(auto_state.get("dom_score_enabled"))
+        if enabled:
+            ok, msg = run_sync_once(include_dom=use_dom)
             with auto_lock:
-                enabled = bool(auto_state.get("enabled"))
-                interval = max(5, int(auto_state.get("interval_sec") or 30))
-                use_dom = bool(auto_state.get("dom_score_enabled"))
-            if enabled:
-                with auto_lock:
-                    auto_state["running"] = True
-                try:
-                    msg = run_sync_once(include_dom=use_dom)
-                finally:
-                    with auto_lock:
-                        auto_state["running"] = False
-                        auto_state["last_run"] = time.strftime("%H:%M:%S")
-                        auto_state["last_message"] = str(msg) if "msg" in locals() else "Tamamlandı"
-            time.sleep(interval)
-        except Exception as exc:
-            with auto_lock:
-                auto_state["running"] = False
-                auto_state["last_message"] = f"HATA: {exc}"
-            time.sleep(5)
+                auto_state["last_message"] = msg
+        time.sleep(interval)
+
 
 def run_sync_once(include_dom=None):
+    # Manual and scheduled runs share one non-blocking lock; subprocesses never overlap.
+    if not sync_lock.acquire(blocking=False):
+        return False, "İşlem zaten sürüyor; ikinci istek atlandı."
+
     with auto_lock:
         use_dom = auto_state["dom_score_enabled"] if include_dom is None else bool(include_dom)
+        auto_state["running"] = True
 
     try:
         r1 = subprocess.run(
             [sys.executable, os.path.join(BASE_DIR, "futbol_oran_cek.py")],
-            cwd=BASE_DIR,
-            capture_output=True,
-            text=True,
-            timeout=60,
+            cwd=BASE_DIR, capture_output=True, text=True, timeout=60,
         )
 
-        dom_msg = ""
+        r_dom = None
         if use_dom and os.path.exists(os.path.join(BASE_DIR, "ws_canli_kaydet.py")):
             r_dom = subprocess.run(
                 [sys.executable, os.path.join(BASE_DIR, "ws_canli_kaydet.py")],
-                cwd=BASE_DIR,
-                capture_output=True,
-                text=True,
-                timeout=120,
+                cwd=BASE_DIR, capture_output=True, text=True, timeout=120,
             )
-            dom_lines = (r_dom.stdout or "").strip().splitlines()
-            dom_msg = f"DOM/WS: {dom_lines[-1]} | " if dom_lines else f"DOM/WS rc={r_dom.returncode} | "
 
         r2 = subprocess.run(
             [sys.executable, os.path.join(BASE_DIR, "sqlite_arsivle.py")],
-            cwd=BASE_DIR,
-            capture_output=True,
-            text=True,
-            timeout=60,
+            cwd=BASE_DIR, capture_output=True, text=True, timeout=60,
         )
-        out_lines = ((r2.stdout or "") + "\n" + (r1.stdout or "")).strip().splitlines()
-        summary = out_lines[-1] if out_lines else "Tamamlandı"
-        ok = (r1.returncode == 0 and r2.returncode == 0)
-        msg = f"{'OK' if ok else 'UYARI'} | {dom_msg}{summary}"
+
+        def _tail(result):
+            if result is None:
+                return ""
+            lines = (result.stdout or "").strip().splitlines()
+            err_lines = (result.stderr or "").strip().splitlines()
+            detail = lines[-1] if lines else ""
+            if result.returncode != 0:
+                err = err_lines[-1] if err_lines else (detail or "ayrıntı yok")
+                return f"rc={result.returncode}: {err}"
+            return detail or f"rc={result.returncode}"
+
+        parts = [f"Oran: {_tail(r1)}"]
+        if r_dom is not None:
+            parts.append(f"DOM/WS: {_tail(r_dom)}")
+        parts.append(f"SQLite: {_tail(r2)}")
+        ok = r1.returncode == 0 and r2.returncode == 0 and (r_dom is None or r_dom.returncode == 0)
+        msg = f"{'OK' if ok else 'UYARI'} | " + " | ".join(parts)
+
         with auto_lock:
             auto_state["last_run"] = time.strftime("%H:%M:%S")
             auto_state["last_status"] = msg
-            auto_state["run_count"] += 1
+            auto_state["last_message"] = msg
+            auto_state["run_count"] = int(auto_state.get("run_count") or 0) + 1
         return ok, msg
     except Exception as exc:
-        msg = f"HATA | {exc}"
+        msg = f"HATA | {type(exc).__name__}: {exc}"
         with auto_lock:
             auto_state["last_run"] = time.strftime("%H:%M:%S")
             auto_state["last_status"] = msg
+            auto_state["last_message"] = msg
         return False, msg
-
-
-def auto_worker():
-    while True:
+    finally:
         with auto_lock:
-            enabled = auto_state["enabled"]
-            interval = max(5, int(auto_state["interval_sec"]))
-        if enabled:
-            run_sync_once()
-        for _ in range(interval):
-            time.sleep(1)
-            with auto_lock:
-                if not auto_state["enabled"]:
-                    break
-
-
-threading.Thread(target=auto_worker, daemon=True).start()
+            auto_state["running"] = False
+        sync_lock.release()
 
 
 def load_bulletin_matches():
@@ -1525,11 +1513,21 @@ async function refreshAll() {
 }
 
 async function runSync() {
-  document.getElementById("statusMsg").textContent = "Bülten, canlı futbol DOM skorları ve SQLite işleniyor...";
-  const res = await fetch("/api/sync", { method: "POST" });
-  const out = await res.json();
-  document.getElementById("statusMsg").textContent = out.message || "Tamamlandı.";
-  await refreshAll();
+  const statusEl = document.getElementById("statusMsg");
+  const button = document.getElementById("btnSync");
+  if (button) button.disabled = true;
+  statusEl.textContent = "Bülten, canlı futbol DOM skorları ve SQLite işleniyor...";
+  try {
+    const res = await fetch("/api/sync", { method: "POST" });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.message || ("HTTP " + res.status));
+    statusEl.textContent = out.message || "Tamamlandı.";
+    await refreshAll();
+  } catch (err) {
+    statusEl.textContent = "Senkronizasyon hatası: " + (err && err.message ? err.message : String(err));
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function syncAutoUi(auto) {
