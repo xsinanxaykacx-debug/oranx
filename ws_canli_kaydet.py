@@ -119,7 +119,7 @@ def match_dom_card_to_eid(card_text: str, live_matches: list):
             best_score = score
             best_eid = m["eid"]
 
-    return best_eid if best_score >= 2.2 else None
+    return best_eid if best_score >= 5.0 else None
 
 
 def append_log(record: dict, log_path=LOG_PATH):
