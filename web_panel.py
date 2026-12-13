@@ -349,6 +349,15 @@ def run_sync_once(include_dom=None):
         sync_lock.release()
 
 
+def _is_football_event(ev):
+    if not isinstance(ev, dict):
+        return False
+    try:
+        return int(ev.get("sid")) == 1
+    except (TypeError, ValueError):
+        return False
+
+
 def load_bulletin_matches():
     try:
         from bulten_okuyucu import load_bulletin_matches as external_loader
