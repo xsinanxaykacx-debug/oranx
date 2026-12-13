@@ -122,6 +122,16 @@ def match_dom_card_to_eid(card_text: str, live_matches: list):
     return best_eid if best_score >= 5.0 else None
 
 
+
+def has_live_evidence(card_text: str) -> bool:
+    """Takim adlarinin gorunmesi tek basina canlilik kaniti degildir."""
+    txt = str(card_text or "")
+    if re.search(r"(?<!\\d)\\d{1,3}(?:\\s*\\+\\s*\\d{1,2})?\\s*['’′]", txt):
+        return True
+    normalized = norm_text(txt)
+    return bool(re.search(r"\\b(canli|live|devre arasi|ilk yari|half time)\\b", normalized))
+
+
 def append_log(record: dict, log_path=LOG_PATH):
     with open(log_path, "a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -194,7 +204,10 @@ async def run_dom_score_capture(timeout_sec: int = 30):
                                 chosen_ctx = ctx_txt
                                 break
 
-                        if eid is not None:
+                        # Takim eslesmesi tek basina yeterli degil: ust kapsayici
+                        # bultendeki/komsu maclari da icerebilir. Dakika veya acik
+                        # canli etiketi yoksa maci canli snapshot'a alma.
+                        if eid is not None and has_live_evidence(chosen_ctx):
                             live_by_eid[eid] = {
                                 "eid": eid,
                                 "ts": now_iso,
