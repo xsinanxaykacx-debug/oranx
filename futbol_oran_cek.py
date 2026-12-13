@@ -4,7 +4,8 @@ from datetime import datetime
 import pandas as pd
 import requests
 
-LIVE_URL = "https://sportsbookv2.iddaa.com/sportsbook/events?st=0&type=1&version=0"
+BULLETIN_URL = "https://sportsbookv2.iddaa.com/sportsbook/events?st=0&type=1&version=0"
+LIVE_URL = "https://sportsbookv2.iddaa.com/sportsbook/events?st=1&type=1&version=0"
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "application/json, text/plain, */*",
@@ -25,91 +26,81 @@ def _event_list(payload):
     return payload if isinstance(payload, list) else []
 
 
-def _merge_bulletin_events(fresh_payload, cache_path="cap_14.json"):
+def _fetch_events(url):
+    resp = requests.get(url, headers=HEADERS, timeout=20)
+    resp.raise_for_status()
+    payload = resp.json()
+    if isinstance(payload, dict) and payload.get("isSuccess") is False:
+        raise RuntimeError(payload.get("message") or "API isteği başarısız")
+    return payload
+
+
+def load_events_payload():
     """
-    Ana API ve cap_14 kaynaklarındaki tüm futbol maçlarını birleştirir.
-    Zaman filtresi uygulanmaz. Aynı eid/i değerinde ana API kaydı önceliklidir.
+    st=0 bülten akışını temel alır.
+    st=1 akışını canlı durumunu doğrulamak için kullanır.
+    cap_14.json eski kayıtları güncel bültene eklemek için kullanılmaz.
     """
-    fresh_events = _event_list(fresh_payload)
+    bulletin_payload = _fetch_events(BULLETIN_URL)
+    live_payload = _fetch_events(LIVE_URL)
+
+    with open("fresh_events.json", "w", encoding="utf-8") as f:
+        json.dump(bulletin_payload, f, ensure_ascii=False, indent=2)
+    with open("live_events.json", "w", encoding="utf-8") as f:
+        json.dump(live_payload, f, ensure_ascii=False, indent=2)
+
+    bulletin_events = [
+        ev for ev in _event_list(bulletin_payload)
+        if isinstance(ev, dict) and ev.get("sid") == 1
+    ]
+    live_events = [
+        ev for ev in _event_list(live_payload)
+        if isinstance(ev, dict) and ev.get("sid") == 1
+    ]
+
+    # Bülten akışındaki oranları koru; canlı akışındaki s alanını esas al.
+    live_by_id = {
+        str(ev.get("i") or ev.get("eid")): ev
+        for ev in live_events
+        if ev.get("i") is not None or ev.get("eid") is not None
+    }
+
     merged = {}
+    for ev in bulletin_events:
+        eid = ev.get("i") or ev.get("eid")
+        if eid is None:
+            continue
+        key = str(eid)
+        row = dict(ev)
+        live_match = live_by_id.get(key)
+        if live_match is not None:
+            row["s"] = live_match.get("s", row.get("s"))
+        merged[key] = row
 
-    def add_events(events, overwrite=False):
-        added = 0
-        for ev in events:
-            if not isinstance(ev, dict) or ev.get("sid") != 1:
-                continue
-            eid = ev.get("i") or ev.get("eid")
-            if eid is None:
-                continue
-            key = str(eid)
-            if key not in merged:
-                merged[key] = ev
-                added += 1
-            elif overwrite:
-                merged[key] = ev
-        return added
+    # Bülten akışında bulunmayan fakat canlı akışında bulunan futbol maçlarını ekle.
+    for key, ev in live_by_id.items():
+        if key not in merged:
+            merged[key] = dict(ev)
 
-    # Önce önbellek eklenir; ardından ana API aynı maçları güncel verisiyle ezer.
-    cached_count = 0
-    if os.path.exists(cache_path):
-        try:
-            with open(cache_path, "r", encoding="utf-8-sig") as fp:
-                cached_payload = json.load(fp)
-            cached_count = add_events(_event_list(cached_payload))
-        except Exception as exc:
-            print(f"[BİLGİ] cap_14 verisi okunamadı: {exc}")
-
-    fresh_count = add_events(fresh_events, overwrite=True)
-    fresh_football = sum(
-        1 for e in fresh_events
-        if isinstance(e, dict) and e.get("sid") == 1
-    )
     events = list(merged.values())
-    live_count = sum(1 for e in events if e.get("s") == 1)
+    bulletin_live = sum(1 for ev in bulletin_events if ev.get("s") == 1)
+    live_count = sum(1 for ev in events if ev.get("s") == 1)
 
     print(
-        f"[BÜLTEN] Ana API futbol: {fresh_football}"
-        f" | cap_14 tekil ekleme: {cached_count}"
-        f" | Birleşik futbol: {len(events)}"
-        f" | API durumuna göre canlı (s=1): {live_count}"
+        f"[BÜLTEN] st=0 futbol: {len(bulletin_events)}"
+        f" | st=1 futbol: {len(live_events)}"
+        f" | st=1 akışında canlı (s=1): "
+        f"{sum(1 for ev in live_events if ev.get('s') == 1)}"
+        f" | Birleşik tekil futbol: {len(events)}"
+        f" | Birleşik canlı (s=1): {live_count}"
     )
-    return {"events": events}
 
+    result = {"events": events}
+    with open("bulten_events.json", "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
 
-def load_events_payload(fallback_file="cap_14.json"):
-    try:
-        resp = requests.get(LIVE_URL, headers=HEADERS, timeout=15)
-        resp.raise_for_status()
-        payload = resp.json()
-        with open("fresh_events.json", "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-
-        merged = _merge_bulletin_events(payload, fallback_file)
-        with open("bulten_events.json", "w", encoding="utf-8") as f:
-            json.dump(merged, f, ensure_ascii=False, indent=2)
-
-        print("[OK] iddaa API ve cap_14 futbol kayıtları zaman filtresi olmadan birleştirildi.")
-        return merged
-
-    except Exception as exc:
-        print(f"[BİLGİ] Ana API isteği alınamadı ({exc}); önbellek kullanılıyor.")
-
-        if os.path.exists("bulten_events.json"):
-            with open("bulten_events.json", "r", encoding="utf-8-sig") as f:
-                return json.load(f)
-
-        if not os.path.exists(fallback_file):
-            raise
-
-        with open(fallback_file, "r", encoding="utf-8-sig") as f:
-            payload = json.load(f)
-
-        cached = [
-            ev for ev in _event_list(payload)
-            if isinstance(ev, dict) and ev.get("sid") == 1
-        ]
-        return {"events": cached}
-
+    print("[OK] Bülten ve canlı API akışları ayrı alındı; eski cap_14 kayıtları eklenmedi.")
+    return result
 
 def load_comp_lookup(path="cap_3.json"):
     lookup = {}
