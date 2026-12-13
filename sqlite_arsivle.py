@@ -151,16 +151,24 @@ def _parse_iy_period_text(raw_val):
                 if res:
                     return res
         return None
-    s = _html.unescape(str(raw_val)).replace("\xa0", " ").strip()
+
+    s = _html.unescape(str(raw_val)).replace("\\xa0", " ").strip()
     if not s or s == "-":
         return None
-    m_period = _re.search(r"sr-lmt-plus-scb__result-period[^>]*>.*??Y\s*:?\s*(\d+)\s*[:\-]\s*(\d+)", s, flags=_re.I | _re.S)
-    if m_period:
-        return f"{int(m_period.group(1))}-{int(m_period.group(2))}"
-    m_iy = _re.search(r"\b?Y\b\s*:?\s*(\d+)\s*[:\-]\s*(\d+)", s, flags=_re.I)
+
+    # HTML etiketlerini temizle; bozuk eski regex yerine İY/IY etiketini
+    # ve ardından gelen devre skorunu güvenli biçimde ayrıştır.
+    plain = _re.sub(r"<[^>]*>", " ", s)
+    plain = _re.sub(r"\\s+", " ", plain).strip()
+    m_iy = _re.search(
+        r"(?:İY|IY)\\s*:?\\s*(\\d+)\\s*[:-]\\s*(\\d+)",
+        plain,
+        flags=_re.I
+    )
     if m_iy:
         return f"{int(m_iy.group(1))}-{int(m_iy.group(2))}"
-    m_sc = _re.fullmatch(r"(\d+)\s*[:\-]\s*(\d+)", s)
+
+    m_sc = _re.fullmatch(r"(\\d+)\\s*[:-]\\s*(\\d+)", plain)
     if m_sc:
         return f"{int(m_sc.group(1))}-{int(m_sc.group(2))}"
     return None
