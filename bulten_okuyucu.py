@@ -70,6 +70,32 @@ FALLBACK_CSV = os.path.join(BASE_DIR, "futbol_oranlari.csv")
 
 
 def load_bulletin_matches():
+    # Öncelik: futbol_oran_cek.py tarafından birleştirilmiş ve tekilleştirilmiş bülten.
+    if os.path.exists(FALLBACK_JSON):
+        try:
+            with open(FALLBACK_JSON, "r", encoding="utf-8-sig") as fp:
+                recs = json.load(fp)
+            if isinstance(recs, list) and recs:
+                return [
+                    {
+                        "eid": r.get("eid"),
+                        "s": r.get("s"),
+                        "ev": r.get("Ev", ""),
+                        "deplasman": r.get("Deplasman", ""),
+                        "tarih": _exor_ev_meta(None, r)[0],
+                        "ulke": _exor_ev_meta(None, r)[1],
+                        "lig": _exor_ev_meta(None, r)[2],
+                        "ms_1": r.get("MS_1"),
+                        "ms_0": r.get("MS_0"),
+                        "ms_2": r.get("MS_2"),
+                        "kg_var": r.get("KG_Var"),
+                        "kg_yok": r.get("KG_Yok"),
+                        "market_sayisi": r.get("Market_Sayisi", 0),
+                    }
+                    for r in recs if isinstance(r, dict)
+                ]
+        except Exception:
+            pass
     for path in (EVENTS_PATH, FALLBACK_EVENTS):
         if not os.path.exists(path):
             continue
