@@ -529,6 +529,9 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
     def _is_active_live(row):
         import re as _re
 
+        if snapshot_fresh:
+            return str(row.get("eid")) in snapshot_by_eid
+
         if ref_time is not None and max_age_minutes is not None:
             rt = _parse_ts(row.get("son_guncelleme"))
             if rt is None:
@@ -536,9 +539,6 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
             age_min = (ref_time - rt).total_seconds() / 60.0
             if age_min > max_age_minutes:
                 return False
-
-        if snapshot_fresh:
-            return str(row.get("eid")) in snapshot_by_eid
 
         dk_raw = "" if row.get("dk") is None else str(row.get("dk")).strip()
         dk_low = dk_raw.lower()
