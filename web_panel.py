@@ -680,7 +680,7 @@ def load_live_and_timeline(eid=None, max_age_minutes=5):
         if _event_dk in (None, ""):
             _event_dk = _event.get("dk", _event.get("Dk"))
         import re as _re_event_dk
-        if not _re_event_dk.fullmatch(r"\\s*\\d{1,3}(?:\\+\\d{1,2})?['’]?\\s*", str(_event_dk or "")):
+        if not _re_event_dk.fullmatch(r"\s*\d{1,3}(?:\+\d{1,2})?['’]?\s*", str(_event_dk or "")):
             if _eid_key not in _db_live_by_eid:
                 continue
         _row = dict(_db_live_by_eid.get(_eid_key, {}))
