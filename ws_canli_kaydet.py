@@ -204,10 +204,10 @@ async def run_dom_score_capture(timeout_sec: int = 30):
 
                         # Score capture is optional and must not decide live status.
                         score_text = re.sub(
-                            r"(?<!\\d)\\d{1,3}(?:\\s*\\+\\s*\\d{1,2})?\\s*[\\x27’′]",
+                            r"(?<!\d)\d{1,3}(?:\s*\+\s*\d{1,2})?\s*[\x27’′]",
                             " ", raw_txt, count=1
                         )
-                        nums = re.findall(r"\\b\\d+\\b", score_text)
+                        nums = re.findall(r"\b\d+\b", score_text)
                         if len(nums) < 2:
                             continue
                         ht_r, at_r = int(nums[0]), int(nums[1])
@@ -215,7 +215,7 @@ async def run_dom_score_capture(timeout_sec: int = 30):
 
                         minute_text = chosen_ctx or raw_txt
                         minute_match = re.search(
-                            r"(?<!\\d)(\\d{1,3})(?:\\s*\\+\\s*(\\d{1,2}))?\\s*[\\x27’′]",
+                            r"(?<!\d)(\d{1,3})(?:\s*\+\s*(\d{1,2}))?\s*[\x27’′]",
                             minute_text
                         )
                         minute_value = None
@@ -225,7 +225,7 @@ async def run_dom_score_capture(timeout_sec: int = 30):
                                 minute_value += "+" + minute_match.group(2)
                         else:
                             stoppage_match = re.search(
-                                r"(?<!\\d)(90)\\s*\\+\\s*(\\d{1,2})?(?!\\d)",
+                                r"(?<!\d)(90)\s*\+\s*(\d{1,2})?(?!\d)",
                                 minute_text
                             )
                             if stoppage_match:
