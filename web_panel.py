@@ -1077,7 +1077,7 @@ tbody tr:hover, .clickable:hover {
       <option value="60">60 sn</option>
     </select>
     <button onclick="refreshAll()">Veriyi Yenile</button>
-    <button onclick="runSync()">Şimdi Çek & İşle</button>
+    <button id="btnSync" onclick="runSync()">Şimdi Çek & İşle</button>
   </div>
 </header>
 
