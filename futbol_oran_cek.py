@@ -95,9 +95,18 @@ def load_events_payload(fallback_file="cap_14.json"):
         return merged
     except Exception as exc:
         print(f"[BİLGİ] Canlı istek alınamadı ({exc}); '{fallback_file}' kullanılıyor.")
+        if os.path.exists("bulten_events.json"):
+            with open("bulten_events.json", "r", encoding="utf-8-sig") as f:
+                return json.load(f)
         with open(fallback_file, "r", encoding="utf-8-sig") as f:
             payload = json.load(f)
-        return _merge_bulletin_events(payload, fallback_file)
+        cached = [
+            ev for ev in _event_list(payload)
+            if isinstance(ev, dict) and ev.get("sid") == 1
+            and (_start_delta_minutes(ev) is not None)
+            and -87.0 <= _start_delta_minutes(ev) <= 1440.0
+        ]
+        return {"events": cached}
 
 
 
@@ -238,8 +247,8 @@ if __name__ == "__main__":
     print(f"Toplam futbol (sid=1) maç sayısı: {len(df)}")
     if not df.empty:
         canli_df = df[df["s"] == 1]
-        print(f"Canlı (s=1) futbol maç sayısı: {len(canli_df)}")
-        print("\n--- CANLI FUTBOL MAÇLARI (s=1) ---")
+        print(f"API s=1 durumlu maç (bilgi amaçlı): {len(canli_df)}")
+        print("\n--- API s=1 MAÇLARI (kesin canlı ayrımı ws_canli_kaydet.py DOM taramasıyla yapılır) ---")
         cols = [c for c in ["eid", "Ev", "Deplasman", "MS_1", "MS_0", "MS_2", "KG_Var", "KG_Yok", "Alt_1.5", "Ust_1.5"] if c in df.columns]
         print(canli_df[cols].to_string(index=False))
 
