@@ -198,12 +198,27 @@ async def run_dom_score_capture(timeout_sec: int = 30):
                                 chosen_ctx = ctx_txt
                                 break
 
-                        minute_match = re.search(r"(?<!\d)(\d{1,3})(?:\s*\+\s*(\d{1,2}))?\s*[\x27’′]", chosen_ctx or raw_txt)
+                        minute_text = chosen_ctx or raw_txt
+                        minute_match = re.search(
+                            r"(?<!\d)(\d{1,3})(?:\s*\+\s*(\d{1,2}))?\s*[\x27’′]",
+                            minute_text
+                        )
                         minute_value = None
                         if minute_match:
                             minute_value = minute_match.group(1)
                             if minute_match.group(2):
                                 minute_value += "+" + minute_match.group(2)
+                        else:
+                            # Bazı canlı kartlarda 90+ ifadesi apostrofsuz geliyor.
+                            # Sadece 90+ biçimini dakika kabul et; oranlardaki sayıları dakika sanma.
+                            stoppage_match = re.search(
+                                r"(?<!\d)(90)\s*\+\s*(\d{1,2})?(?!\d)",
+                                minute_text
+                            )
+                            if stoppage_match:
+                                minute_value = "90"
+                                if stoppage_match.group(2):
+                                    minute_value += "+" + stoppage_match.group(2)
 
                         rec = {
                             "ts": now_iso,
