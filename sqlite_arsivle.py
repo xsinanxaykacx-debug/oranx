@@ -462,16 +462,19 @@ def sync_from_json_and_log(db_path=DB_PATH, json_path=ORANLAR_JSON, log_path=LOG
                         new_skor = _str_clean(f"{ht_r}-{at_r}")
                         if new_skor is not None:
                             skor = new_skor
+                    # DOM kartindan dakika bilgisi dogrudan alinir; matched_context yedektir.
+                    dom_dk = _parse_dk(data.get("min") or data.get("dk"))
                     ctx_dk, ctx_skor, ctx_odds = _parse_matched_context(data.get("matched_context"))
-                    if ctx_dk is not None:
+                    if dom_dk is not None:
+                        dk = dom_dk
+                    elif ctx_dk is not None:
                         dk = ctx_dk
                     if ctx_skor is not None:
                         skor = ctx_skor
+                    # DOM baglamindaki oranlar canli oran anlik goruntusudur.
                     if len(ctx_odds) >= 5:
-                        if ms_1 is None and ms_0 is None and ms_2 is None:
-                            ms_1, ms_0, ms_2 = ctx_odds[0], ctx_odds[1], ctx_odds[2]
-                        if kg_var is None and kg_yok is None:
-                            kg_var, kg_yok = ctx_odds[3], ctx_odds[4]
+                        ms_1, ms_0, ms_2 = ctx_odds[0], ctx_odds[1], ctx_odds[2]
+                        kg_var, kg_yok = ctx_odds[3], ctx_odds[4]
                 else:
                     ms_1, ms_0, ms_2, kg_var, kg_yok = _extract_odds_from_ws_data(
                         data, ms_1, ms_0, ms_2, kg_var, kg_yok
