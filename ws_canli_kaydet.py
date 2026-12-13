@@ -167,7 +167,9 @@ async def run_dom_score_capture(timeout_sec: int = 30):
 
                     for it in items:
                         raw_txt = it.get("raw_text") or ""
-                        nums = re.findall(r"\b\d+\b", raw_txt)
+                        # Dakika (45\x27 / 90+5\x27) skorun ilk sayisi gibi okunmasin.
+                        score_text = re.sub(r"(?<!\d)\d{1,3}(?:\s*\+\s*\d{1,2})?\s*[\x27’′]", " ", raw_txt, count=1)
+                        nums = re.findall(r"\b\d+\b", score_text)
                         if len(nums) < 2:
                             continue
                         ht_r, at_r = int(nums[0]), int(nums[1])
