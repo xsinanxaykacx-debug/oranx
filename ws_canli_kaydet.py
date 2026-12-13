@@ -188,6 +188,13 @@ async def run_dom_score_capture(timeout_sec: int = 30):
                                 chosen_ctx = ctx_txt
                                 break
 
+                        minute_match = re.search(r"(?<!\d)(\d{1,3})(?:\s*\+\s*(\d{1,2}))?\s*[\x27’′]", chosen_ctx or raw_txt)
+                        minute_value = None
+                        if minute_match:
+                            minute_value = minute_match.group(1)
+                            if minute_match.group(2):
+                                minute_value += "+" + minute_match.group(2)
+
                         rec = {
                             "ts": now_iso,
                             "eid": eid,
@@ -195,6 +202,7 @@ async def run_dom_score_capture(timeout_sec: int = 30):
                             "data": {
                                 "ht": {"r": ht_r},
                                 "at": {"r": at_r},
+                                "min": minute_value,
                                 "raw_text": raw_txt,
                                 "matched_context": chosen_ctx[:240],
                             },
