@@ -31,7 +31,13 @@ def _str_clean(v):
 def _parse_dk(val):
     if val is None or val == "" or str(val).strip() == "-":
         return None
-    m = re.search(r"\d+", str(val))
+    raw = str(val).strip().replace("'", "")
+    m = re.fullmatch(r"(\d{1,3})\s*(?:\+\s*(\d{1,2}))?", raw)
+    if m:
+        base = int(m.group(1))
+        extra = m.group(2)
+        return f"{base}+{int(extra)}" if extra is not None else base
+    m = re.search(r"\d+", raw)
     return int(m.group(0)) if m else None
 
 
@@ -204,74 +210,19 @@ def _fallback_iy_from_hist(cur, eid, dk, cur_iy):
     return None
 
 def insert_history_60s(cur, ts_str, kaynak, eid, dk, skor, ms_1, ms_0, ms_2, kg_var, kg_yok, window_sec=WINDOW_SEC):
+    """
+    Her farklı durum ayrı satır olarak saklanır.
+    window_sec parametresi eski çağrılarla uyumluluk için korunur;
+    oran değişikliklerini 60 saniye içinde bastırmak için kullanılmaz.
+    """
     now_dt = datetime.now()
     cur_dt = _parse_ts(ts_str, now_dt)
     norm_ts = cur_dt.isoformat()
     norm_skor = _str_clean(skor)
-
-    dk_clean = "" if dk is None else str(dk).strip()
-    has_dk = bool(dk_clean and dk_clean != "-")
-
-    if has_dk:
-        existing = cur.execute("""
-            SELECT id, ts, dk, skor, ms_1, ms_0, ms_2, kg_var, kg_yok
-            FROM oran_gecmisi
-            WHERE eid = ? AND TRIM(CAST(dk AS TEXT)) = ?
-            ORDER BY id DESC
-            LIMIT 1
-        """, (eid, dk_clean)).fetchone()
-
-        if existing is not None:
-            row_id, e_ts, e_dk, e_skor, e_1, e_0, e_2, e_kv, e_ky = existing
-            old_state = _state_tuple(e_dk, e_skor, e_1, e_0, e_2, e_kv, e_ky)
-            new_state = _state_tuple(dk, norm_skor, ms_1, ms_0, ms_2, kg_var, kg_yok)
-            if old_state == new_state:
-                return False
-
-            cur.execute("""
-                UPDATE oran_gecmisi
-                SET ts = ?,
-                    kaynak = ?,
-                    skor = COALESCE(NULLIF(?, ''), skor),
-                    ms_1 = COALESCE(?, ms_1),
-                    ms_0 = COALESCE(?, ms_0),
-                    ms_2 = COALESCE(?, ms_2),
-                    kg_var = COALESCE(?, kg_var),
-                    kg_yok = COALESCE(?, kg_yok)
-                WHERE id = ?
-            """, (
-                norm_ts,
-                kaynak,
-                norm_skor,
-                _num(ms_1),
-                _num(ms_0),
-                _num(ms_2),
-                _num(kg_var),
-                _num(kg_yok),
-                row_id,
-            ))
-            return True
-
-        cur.execute("""
-            INSERT INTO oran_gecmisi (ts, kaynak, eid, dk, skor, ms_1, ms_0, ms_2, kg_var, kg_yok)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            norm_ts,
-            kaynak,
-            eid,
-            dk,
-            norm_skor,
-            _num(ms_1),
-            _num(ms_0),
-            _num(ms_2),
-            _num(kg_var),
-            _num(kg_yok),
-        ))
-        return True
-
     new_state = _state_tuple(dk, norm_skor, ms_1, ms_0, ms_2, kg_var, kg_yok)
+
     last_row = cur.execute("""
-        SELECT ts, dk, skor, ms_1, ms_0, ms_2, kg_var, kg_yok
+        SELECT dk, skor, ms_1, ms_0, ms_2, kg_var, kg_yok
         FROM oran_gecmisi
         WHERE eid = ?
         ORDER BY id DESC
@@ -279,17 +230,9 @@ def insert_history_60s(cur, ts_str, kaynak, eid, dk, skor, ms_1, ms_0, ms_2, kg_
     """, (eid,)).fetchone()
 
     if last_row is not None:
-        last_ts_str, l_dk, l_skor, l_1, l_0, l_2, l_kv, l_ky = last_row
-        last_state = _state_tuple(l_dk, l_skor, l_1, l_0, l_2, l_kv, l_ky)
+        last_state = _state_tuple(*last_row)
         if last_state == new_state:
             return False
-
-        skor_degisti = (_str_clean(l_skor) != norm_skor)
-        if not skor_degisti:
-            last_dt = _parse_ts(last_ts_str, cur_dt)
-            elapsed = (cur_dt - last_dt).total_seconds()
-            if 0 <= elapsed < window_sec:
-                return False
 
     cur.execute("""
         INSERT INTO oran_gecmisi (ts, kaynak, eid, dk, skor, ms_1, ms_0, ms_2, kg_var, kg_yok)
